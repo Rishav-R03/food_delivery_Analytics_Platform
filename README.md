@@ -17,11 +17,6 @@ The project demonstrates:
 ---
 
 # Architecture Overview
-
-![Architecture Diagram](./docs/images/architecture.png)
-
-> Replace with actual architecture diagram.
-
 ```text
                    ┌────────────────────┐
                    │   Order Service    │
@@ -380,8 +375,6 @@ Implemented k6 tests for:
 
 ![OLTP Schema](./docs/images/oltp-schema.png)
 
-> Replace with schema screenshot.
-
 ### Tables
 
 - customers
@@ -396,10 +389,6 @@ Implemented k6 tests for:
 ---
 
 ## OLAP Schema
-
-![OLAP Schema](./docs/images/olap-schema.png)
-
-> Replace with schema screenshot.
 
 ### Fact Table
 
@@ -483,23 +472,17 @@ GET /metrics
 
 ## Order Creation
 
-![Order API](./docs/images/order-api.png)
-
 > Replace with screenshot.
 
 ---
 
 ## CDC Worker Processing
 
-![CDC Worker](./docs/images/cdc-worker.png)
-
 > Replace with screenshot.
 
 ---
 
 ## Analytics Dashboard Response
-
-![Analytics Dashboard](./docs/images/dashboard-response.png)
 
 > Replace with screenshot.
 
@@ -514,8 +497,6 @@ GET /metrics
 ---
 
 ## Docker Containers
-
-![Docker](./docs/images/docker-containers.png)
 
 > Replace with screenshot.
 
@@ -595,13 +576,13 @@ http://localhost:9090
 Order Service Metrics:
 
 ```text
-http://localhost:8080/metrics
+http://localhost:8000/metrics
 ```
 
 Analytics Service Metrics:
 
 ```text
-http://localhost:8081/metrics
+http://localhost:8001/metrics
 ```
 
 ---
