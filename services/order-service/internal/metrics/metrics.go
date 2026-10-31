@@ -6,7 +6,8 @@ import (
 
 type Metrics struct {
 	OrdersCreatedTotal         prometheus.Counter
-	HTTPRequestsTotal          *prometheus.CounterVec
+	IdempotentReplaysTotal     prometheus.Counter
+	HTTPRequestsTotal        *prometheus.CounterVec
 	HTTPRequestDurationSeconds *prometheus.HistogramVec
 	DBQueryDurationSeconds     *prometheus.HistogramVec
 }
@@ -17,6 +18,12 @@ func NewMetrics() *Metrics {
 			prometheus.CounterOpts{
 				Name: "orders_created_total",
 				Help: "Total number of orders successfully created",
+			},
+		),
+		IdempotentReplaysTotal: prometheus.NewCounter(
+			prometheus.CounterOpts{
+				Name: "orders_idempotent_replays_total",
+				Help: "Total number of retried requests answered from a stored Idempotency-Key instead of creating a new order",
 			},
 		),
 		HTTPRequestsTotal: prometheus.NewCounterVec(
@@ -46,6 +53,7 @@ func NewMetrics() *Metrics {
 
 	prometheus.MustRegister(
 		m.OrdersCreatedTotal,
+		m.IdempotentReplaysTotal,
 		m.HTTPRequestsTotal,
 		m.HTTPRequestDurationSeconds,
 		m.DBQueryDurationSeconds,

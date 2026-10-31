@@ -25,7 +25,7 @@ type OrderAggregate struct {
 	RestaurantCity   string
 	CustomerName     string
 	TotalItemCount   int64
-	TotalOrderAmount float64
+	TotalAmountPaise int64
 	OrderStatus      string
 	CreatedAt        time.Time
 }
@@ -60,7 +60,7 @@ func (s *SyncService) SyncOrder(ctx context.Context, orderID int64) error {
             r.city,
             c.name,
             COALESCE(SUM(oi.quantity), 0),
-            COALESCE(SUM(oi.quantity * oi.price), 0),
+            (COALESCE(SUM(oi.quantity * oi.price), 0) * 100)::BIGINT,
             o.status,
             o.created_at
         FROM orders o
@@ -81,7 +81,7 @@ func (s *SyncService) SyncOrder(ctx context.Context, orderID int64) error {
 		&agg.RestaurantCity,
 		&agg.CustomerName,
 		&agg.TotalItemCount,
-		&agg.TotalOrderAmount,
+		&agg.TotalAmountPaise,
 		&agg.OrderStatus,
 		&agg.CreatedAt,
 	)
@@ -98,7 +98,7 @@ func (s *SyncService) SyncOrder(ctx context.Context, orderID int64) error {
             order_id, date_key, restaurant_id, customer_id,
             restaurant_name, restaurant_city, customer_name,
             total_item_count, total_order_amount, order_status, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::NUMERIC / 100, $10, $11)
         ON CONFLICT (order_id) DO UPDATE SET
             order_status = EXCLUDED.order_status,
             total_item_count = EXCLUDED.total_item_count,
@@ -116,7 +116,7 @@ func (s *SyncService) SyncOrder(ctx context.Context, orderID int64) error {
 		agg.RestaurantCity,
 		agg.CustomerName,
 		agg.TotalItemCount,
-		agg.TotalOrderAmount,
+		agg.TotalAmountPaise,
 		agg.OrderStatus,
 		agg.CreatedAt,
 	)

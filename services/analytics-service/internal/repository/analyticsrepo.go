@@ -2,8 +2,10 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"analyticsservice/internal/metrics"
@@ -40,20 +42,20 @@ func (r *AnalyticsRepository) Dashboard(
     SELECT
         restaurant_name,
         COUNT(order_id),
-        COALESCE(
+        (COALESCE(
             SUM(total_order_amount),
             0
-        ),
-        COALESCE(
+        ) * 100)::BIGINT,
+        ROUND(COALESCE(
             AVG(total_order_amount),
             0
-        )
+        ) * 100)::BIGINT
     FROM fact_order_sales
     WHERE restaurant_id = $1
     GROUP BY restaurant_name
     `
 
-	var resp model.DashboardResponse
+	resp := model.DashboardResponse{Currency: "INR"}
 
 	err := r.pool.QueryRow(
 		ctx,
@@ -62,9 +64,16 @@ func (r *AnalyticsRepository) Dashboard(
 	).Scan(
 		&resp.RestaurantName,
 		&resp.TotalOrders,
-		&resp.TotalRevenue,
-		&resp.AvgOrderValue,
+		&resp.TotalRevenuePaise,
+		&resp.AvgOrderValuePaise,
 	)
 
-	return &resp, err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, model.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return &resp, nil
 }

@@ -2,9 +2,11 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
+	"analyticsservice/internal/model"
 	"analyticsservice/internal/service"
 )
 
@@ -51,6 +53,15 @@ func (h *AnalyticsHandler) Dashboard(
 			r.Context(),
 			restaurantID,
 		)
+
+	if errors.Is(err, model.ErrNotFound) {
+		http.Error(
+			w,
+			"no orders found for restaurant_id",
+			http.StatusNotFound,
+		)
+		return
+	}
 
 	if err != nil {
 		http.Error(

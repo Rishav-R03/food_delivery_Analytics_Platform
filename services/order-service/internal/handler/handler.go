@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const maxIdempotencyKeyLength = 255
+
 type OrderHandler struct {
 	service *service.OrderService
 	metrics *metrics.Metrics
@@ -25,6 +27,12 @@ func NewOrderHandler(svc *service.OrderService, m *metrics.Metrics) *OrderHandle
 }
 
 func (h *OrderHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if len(idempotencyKey) > maxIdempotencyKeyLength {
+		http.Error(w, "Idempotency-Key must be at most 255 characters", http.StatusBadRequest)
+		return
+	}
+
 	var req model.CreateOrderRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -38,17 +46,29 @@ func (h *OrderHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 
-	orderID, err := h.service.CreateOrder(ctx, req)
+	resp, replayed, err := h.service.CreateOrder(ctx, req, idempotencyKey)
 	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			http.Error(w, "transaction timeout", http.StatusGatewayTimeout)
-			return
+		case errors.Is(err, service.ErrItemNotFound),
+			errors.Is(err, service.ErrInvalidReference),
+			errors.Is(err, service.ErrIdempotencyConflict):
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		default:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	resp := model.CreateOrderResponse{OrderID: orderID}
-	h.metrics.OrdersCreatedTotal.Inc()
+
 	w.Header().Set("Content-Type", "application/json")
+	if replayed {
+		h.metrics.IdempotentReplaysTotal.Inc()
+		w.Header().Set("Idempotent-Replayed", "true")
+		w.WriteHeader(http.StatusOK)
+	} else {
+		h.metrics.OrdersCreatedTotal.Inc()
+		w.WriteHeader(http.StatusCreated)
+	}
 	json.NewEncoder(w).Encode(resp)
 }

@@ -1,39 +1,36 @@
 package consumer
 
 import (
-	"cdcworker/internal/model"
-	"encoding/json"
+	"context"
 	"log"
 	"time"
 
 	"github.com/lib/pq"
 )
 
-func StartListener(connStr string, handler func(model.OrderEvent)) error {
+// Listen subscribes to order_events and signals wake whenever a notification arrives.
+// Notifications carry no data the worker relies on: the outbox table is the source of
+// truth, so a missed or coalesced notification only delays processing until the next poll.
+func Listen(ctx context.Context, connStr string, wake chan<- struct{}) error {
 	listener := pq.NewListener(connStr, 10*time.Second, time.Minute, nil)
-	err := listener.Listen("order_events")
-	if err != nil {
+	defer listener.Close()
+
+	if err := listener.Listen("order_events"); err != nil {
 		return err
 	}
 	log.Println("Listening on order_events")
 
-	for n := range listener.Notify {
-		if n == nil {
-			continue
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		// A nil notification means the connection was re-established; wake anyway
+		// because events may have been written while we were disconnected.
+		case <-listener.Notify:
+			select {
+			case wake <- struct{}{}:
+			default: // a wake-up is already queued
+			}
 		}
-
-		var event model.OrderEvent
-
-		if err := json.Unmarshal(
-			[]byte(n.Extra),
-			&event,
-		); err != nil {
-
-			log.Println(err)
-			continue
-		}
-
-		handler(event)
 	}
-	return err
 }
