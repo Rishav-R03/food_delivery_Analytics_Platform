@@ -1,5 +1,7 @@
 # Food Delivery Analytics Platform
 
+[![CI](https://github.com/Rishav-R03/food_delivery_Analytics_Platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Rishav-R03/food_delivery_Analytics_Platform/actions/workflows/ci.yml)
+
 A production-inspired backend system, written in Go, that shows how a food delivery company records orders in a transactional database and turns them into near-real-time business analytics with **Change Data Capture (CDC)**.
 
 An order written to the OLTP database is captured by a PostgreSQL trigger into a **transactional outbox**, delivered **at least once** by a CDC worker, flattened into a denormalized fact table in a separate OLAP database, and served through a low-latency analytics API. A built-in **reconciliation check** proves that the two databases agree to the paisa.
@@ -516,6 +518,13 @@ Integration tests run the real services against real PostgreSQL 16. [testcontain
 | **Redelivered event** | An event processed twice (a simulated crash before it was marked processed) still yields one fact row and correct revenue |
 | **Retries and dead-lettering** | With OLAP broken, the event's `attempts` climbs to 5 and it is dead-lettered. After OLAP is repaired it stays parked, and reconciliation reports `mismatch` with 1 dead-letter event |
 
+### Continuous integration
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every push and on pull requests to `main`, on GitHub-hosted Linux runners:
+
+1. **Test**, once per service in parallel: a `gofmt` check, `go vet`, then unit and integration tests with Go's race detector (`go test -race -tags integration`). The runner has Docker, so testcontainers-go works there too.
+2. **Docker build**, once per service, only if the tests passed: every Dockerfile must still build.
+
 Both suites have been checked against deliberately introduced bugs. For example, letting a losing idempotency racer commit its order makes the concurrency test fail with "orders in database = 3, want 1".
 
 ---
@@ -614,7 +623,8 @@ food_delivery_Analytics_Platform/
 ├── infra/prometheus/prometheus.yml
 ├── tests/load/                   # k6 scripts
 ├── docker-compose.yml            # stack, plus a `migrate` tools-profile runner
-└── Makefile                      # Docker-only targets: up, migrate, seed, psql …
+├── .github/workflows/ci.yml       # CI: gofmt, vet, tests with -race, Docker builds
+└── Makefile                      # up, migrate, seed, psql, test, test-integration …
 ```
 
 ---
@@ -648,7 +658,6 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Full-scan reconciliation:** it compares all history on every run instead of a recent window.
 - **Local-only credentials:** all settings come from environment variables, but the local stack passes development credentials in plain text through `docker-compose.yml`. A real deployment should inject them from a secret store.
 - **Liveness only:** every service has a `/health` liveness check, but there is no readiness probe that pings the database.
-- **No CI pipeline yet.** Unit and integration tests exist, but run only locally (`make test`, `make test-integration`).
 - **Plain-text logging** with the standard `log` package.
 
 ---
@@ -664,6 +673,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Graceful shutdown, HTTP server timeouts and `/health`** on every service.
 - **Table-driven unit tests** for handlers, idempotency hashing, reconciliation logic and config (`make test`).
 - **Integration tests with testcontainers-go**: concurrent idempotency, atomic rollback, end-to-end outbox sync, redelivery and dead-lettering (`make test-integration`).
+- **CI with GitHub Actions**: formatting, vet, all tests with the race detector, and Docker builds on every push.
 - **Transactional outbox** with catch-up on startup: at-least-once delivery and zero data loss.
 - **Retries with exponential backoff, per-attempt timeouts and dead-lettering.**
 - **OLTP ↔ OLAP reconciliation**, exposed as an endpoint and as metrics.
@@ -681,7 +691,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 
 | # | Enhancement | Why it matters |
 |---|---|---|
-| 4 | **CI** (unit and integration tests are done): GitHub Actions running `go vet`, `golangci-lint`, both test suites and the Docker builds on every push | Every change is checked automatically, not just on the developer's machine. |
+| 4 | **Static analysis in CI**: add `golangci-lint` to the existing pipeline (tests, `go vet`, `gofmt` and Docker builds already run on every push) | Catches unchecked errors and common bugs before review. |
 | 5 | **Secrets management**: inject database credentials from a secret store instead of `docker-compose.yml` (configuration is already environment-based) | Secure and deployable to any environment. |
 | 6 | **Readiness probe**: `/ready` with a DB ping on the HTTP services (graceful shutdown and server timeouts are done) | Accurate orchestration probes and zero-downtime deploys. |
 | 7 | **Structured logging** with `log/slog` (JSON) and `request_id` propagation | One order can be traced across services. |

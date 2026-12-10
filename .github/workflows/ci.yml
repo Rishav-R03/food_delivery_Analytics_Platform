@@ -1,0 +1,61 @@
+# Continuous integration: every push and pull request is checked automatically
+# on a fresh Linux machine (a GitHub-hosted "runner"), not just on a laptop.
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+# The workflow only reads the code. Least privilege: it cannot push or change anything.
+permissions:
+  contents: read
+
+jobs:
+  # One "test" job per service. The matrix runs the three copies in parallel,
+  # and a failure is reported against the exact service that broke.
+  test:
+    name: test (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # let the other services finish, to see every failure at once
+      matrix:
+        service: [order-service, analytics-service, cdc-worker]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: services/${{ matrix.service }}/go.mod # same Go version as the module declares
+          cache-dependency-path: services/${{ matrix.service }}/go.sum # reuse downloaded modules between runs
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: Vet
+        run: go vet -tags integration ./...
+
+      # The runner has Docker, so testcontainers-go can start PostgreSQL here too.
+      # -race turns on Go's data race detector, which matters for the concurrency test.
+      - name: Unit and integration tests
+        run: go test -race -tags integration ./...
+
+  # Prove every Dockerfile still builds. Images are built only, never pushed.
+  docker:
+    name: docker build (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    needs: test # skip image builds when tests fail
+    strategy:
+      matrix:
+        service: [order-service, analytics-service, cdc-worker]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build --tag ${{ matrix.service }}:ci services/${{ matrix.service }}
