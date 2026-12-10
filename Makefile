@@ -1,5 +1,6 @@
-# Every target needs only Docker: migrate and psql run inside containers,
-# so nothing else has to be installed on Windows, macOS or Linux.
+# Every target except `test` needs only Docker: migrate and psql run inside
+# containers, so nothing else has to be installed on Windows, macOS or Linux.
+# `test` runs the Go unit tests and needs a local Go toolchain.
 
 # Stop Git Bash from rewriting container paths like /database into C:/Program Files/Git/database.
 export MSYS_NO_PATHCONV=1
@@ -7,7 +8,9 @@ export MSYS_NO_PATHCONV=1
 OLTP_URL = postgres://postgres:postgres@oltp-db:5432/orders?sslmode=disable
 OLAP_URL = postgres://postgres:postgres@olap-db:5432/analytics?sslmode=disable
 
-.PHONY: up down logs migrate seed psql analytics
+SERVICES = order-service analytics-service cdc-worker
+
+.PHONY: up down logs migrate seed psql analytics test
 
 up:
 	docker compose up -d --build
@@ -30,3 +33,7 @@ psql:
 
 analytics:
 	docker compose exec olap-db psql -U postgres -d analytics
+
+# Unit tests need a local Go toolchain (not Docker) and no running databases.
+test:
+	@for s in $(SERVICES); do echo "== $$s"; (cd services/$$s && go vet ./... && go test ./...) || exit 1; done

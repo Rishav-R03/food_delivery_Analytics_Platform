@@ -28,6 +28,7 @@ An order written to the OLTP database is captured by a PostgreSQL trigger into a
 - [Observability](#observability)
 - [Getting Started](#getting-started)
 - [Reliability Demo](#reliability-demo)
+- [Unit Tests](#unit-tests)
 - [Load Testing](#load-testing)
 - [Benchmark Results](#benchmark-results)
 - [Project Structure](#project-structure)
@@ -171,7 +172,8 @@ flowchart LR
 - `make migrate`: apply OLTP and OLAP migrations with a containerized golang-migrate.
 - `make seed`: load sample restaurants, customers and menu items.
 - `make psql` / `make analytics`: open SQL shells on each database.
-- Every target needs only Docker and Make, with no local `migrate` or `psql` install. It works the same from PowerShell, Git Bash, macOS or Linux.
+- `make test`: run `go vet` and the unit tests for every service.
+- Every target except `make test` needs only Docker and Make, with no local `migrate` or `psql` install. It works the same from PowerShell, Git Bash, macOS or Linux. `make test` needs a local Go toolchain.
 
 ---
 
@@ -479,6 +481,28 @@ curl localhost:8082/reconciliation    # "status":"ok", "mismatches":[]
 
 ---
 
+## Unit Tests
+
+```bash
+make test        # go vet + go test for all three services; no databases needed
+```
+
+The tests use only the Go standard library (`testing`, `net/http/httptest`) and are table-driven: each scenario is one row in a table.
+
+| Area | What is covered |
+|---|---|
+| Order API handler | Every status code: `201` new order, `200` idempotent replay (with the `Idempotent-Replayed` header), `400` for bad JSON, failed validation and over-long keys, `422` for the three domain errors, `500` for unexpected errors, `504` when the deadline passes |
+| Order service | The idempotency request hash (stable, sensitive to every field, no ambiguous field boundaries) and the translation of PostgreSQL foreign-key violations into a `422` domain error |
+| Analytics API handler | `200`, `400` for a missing or non-numeric `restaurant_id`, `404`, `500`, and the JSON body |
+| Reconciliation | The `ok` / `lagging` / `mismatch` decision, revenue-only differences, totals, and deterministic ordering of mismatched buckets |
+| Configuration | Defaults, environment overrides, and failing fast on an invalid timeout |
+
+Handlers depend on small interfaces (`OrderCreator`, `DashboardProvider`) instead of concrete services, so tests pass in a fake and need no database. The reconciler's decision logic lives in a pure function, `buildReport`, separate from its SQL queries.
+
+Database behaviour (transactions, the trigger and outbox, the upsert) is not covered by unit tests. That is the job of the planned integration tests.
+
+---
+
 ## Load Testing
 
 | Script | Profile | Thresholds |
@@ -607,7 +631,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Full-scan reconciliation:** it compares all history on every run instead of a recent window.
 - **Local-only credentials:** all settings come from environment variables, but the local stack passes development credentials in plain text through `docker-compose.yml`. A real deployment should inject them from a secret store.
 - **Liveness only:** every service has a `/health` liveness check, but there is no readiness probe that pings the database.
-- **No automated tests or CI pipeline yet.** Behaviour has been verified manually and with k6 (see [Reliability Demo](#reliability-demo)).
+- **Unit tests only, no CI yet.** Handlers, idempotency hashing, reconciliation logic and config are unit-tested. Database-level behaviour has been verified manually and with k6 (see [Reliability Demo](#reliability-demo)), but has no automated integration tests yet.
 - **Plain-text logging** with the standard `log` package.
 
 ---
@@ -621,6 +645,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Exact money:** integer paise end to end.
 - **Environment-based configuration** for every service, documented in `.env.example`.
 - **Graceful shutdown, HTTP server timeouts and `/health`** on every service.
+- **Table-driven unit tests** for handlers, idempotency hashing, reconciliation logic and config (`make test`).
 - **Transactional outbox** with catch-up on startup: at-least-once delivery and zero data loss.
 - **Retries with exponential backoff, per-attempt timeouts and dead-lettering.**
 - **OLTP ↔ OLAP reconciliation**, exposed as an endpoint and as metrics.
@@ -638,7 +663,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 
 | # | Enhancement | Why it matters |
 |---|---|---|
-| 4 | **Testing and CI**: table-driven unit tests, `testcontainers-go` integration tests (order, then outbox, then fact row, then reconcile `ok`), and GitHub Actions (`go vet`, `golangci-lint`, tests, Docker build) | Turns the manual reliability demo into a regression suite. |
+| 4 | **Integration tests and CI** (unit tests are done): `testcontainers-go` integration tests (order, then outbox, then fact row, then reconcile `ok`), and GitHub Actions (`go vet`, `golangci-lint`, tests, Docker build) | Turns the manual reliability demo into a regression suite. |
 | 5 | **Secrets management**: inject database credentials from a secret store instead of `docker-compose.yml` (configuration is already environment-based) | Secure and deployable to any environment. |
 | 6 | **Readiness probe**: `/ready` with a DB ping on the HTTP services (graceful shutdown and server timeouts are done) | Accurate orchestration probes and zero-downtime deploys. |
 | 7 | **Structured logging** with `log/slog` (JSON) and `request_id` propagation | One order can be traced across services. |

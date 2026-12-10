@@ -111,8 +111,21 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*model.ReconciliationReport
 		return nil, err
 	}
 
+	report := buildReport(buckets, pending, deadLetter, time.Now().UTC())
+
+	if r.metrics != nil {
+		r.metrics.ReconciliationMismatches.Set(float64(len(report.Mismatches)))
+		r.metrics.ReconciliationLastRun.SetToCurrentTime()
+	}
+	return report, nil
+}
+
+// buildReport is the decision logic of reconciliation, kept free of database
+// access so it can be unit-tested with plain data: it totals both sides, lists
+// the buckets that disagree (sorted by day, then restaurant) and sets Status.
+func buildReport(buckets map[bucketKey]*model.ReconciliationBucket, pending, deadLetter int64, checkedAt time.Time) *model.ReconciliationReport {
 	report := &model.ReconciliationReport{
-		CheckedAt:           time.Now().UTC(),
+		CheckedAt:           checkedAt,
 		BucketsChecked:      len(buckets),
 		PendingOutboxEvents: pending,
 		DeadLetterEvents:    deadLetter,
@@ -143,12 +156,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*model.ReconciliationReport
 	default:
 		report.Status = "mismatch"
 	}
-
-	if r.metrics != nil {
-		r.metrics.ReconciliationMismatches.Set(float64(len(report.Mismatches)))
-		r.metrics.ReconciliationLastRun.SetToCurrentTime()
-	}
-	return report, nil
+	return report
 }
 
 func scanBuckets(ctx context.Context, pool *pgxpool.Pool, query string, fn func(k bucketKey, orders, revenue int64)) error {

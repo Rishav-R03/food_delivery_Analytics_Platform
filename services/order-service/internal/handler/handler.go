@@ -14,13 +14,21 @@ import (
 
 const maxIdempotencyKeyLength = 255
 
+// OrderCreator is the one thing the handler needs from the service layer.
+// Depending on this interface instead of *service.OrderService lets tests pass
+// a fake that returns any result or error, without a database.
+// *service.OrderService satisfies it automatically: Go interfaces are implicit.
+type OrderCreator interface {
+	CreateOrder(ctx context.Context, req model.CreateOrderRequest, idempotencyKey string) (*model.CreateOrderResponse, bool, error)
+}
+
 type OrderHandler struct {
-	service *service.OrderService
+	service OrderCreator
 	metrics *metrics.Metrics
 	timeout time.Duration // deadline for the whole create-order transaction
 }
 
-func NewOrderHandler(svc *service.OrderService, m *metrics.Metrics, timeout time.Duration) *OrderHandler {
+func NewOrderHandler(svc OrderCreator, m *metrics.Metrics, timeout time.Duration) *OrderHandler {
 	return &OrderHandler{
 		service: svc,
 		metrics: m,
