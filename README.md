@@ -28,7 +28,7 @@ An order written to the OLTP database is captured by a PostgreSQL trigger into a
 - [Observability](#observability)
 - [Getting Started](#getting-started)
 - [Reliability Demo](#reliability-demo)
-- [Unit Tests](#unit-tests)
+- [Testing](#testing)
 - [Load Testing](#load-testing)
 - [Benchmark Results](#benchmark-results)
 - [Project Structure](#project-structure)
@@ -481,13 +481,16 @@ curl localhost:8082/reconciliation    # "status":"ok", "mismatches":[]
 
 ---
 
-## Unit Tests
+## Testing
 
 ```bash
-make test        # go vet + go test for all three services; no databases needed
+make test               # unit tests: go vet + go test for all three services; no Docker needed (~1 s)
+make test-integration   # unit + integration tests against real PostgreSQL in Docker (~30 s)
 ```
 
-The tests use only the Go standard library (`testing`, `net/http/httptest`) and are table-driven: each scenario is one row in a table.
+### Unit tests
+
+The unit tests use only the Go standard library (`testing`, `net/http/httptest`) and are table-driven: each scenario is one row in a table.
 
 | Area | What is covered |
 |---|---|
@@ -499,7 +502,21 @@ The tests use only the Go standard library (`testing`, `net/http/httptest`) and 
 
 Handlers depend on small interfaces (`OrderCreator`, `DashboardProvider`) instead of concrete services, so tests pass in a fake and need no database. The reconciler's decision logic lives in a pure function, `buildReport`, separate from its SQL queries.
 
-Database behaviour (transactions, the trigger and outbox, the upsert) is not covered by unit tests. That is the job of the planned integration tests.
+### Integration tests
+
+Integration tests run the real services against real PostgreSQL 16. [testcontainers-go](https://golang.testcontainers.org/) starts a fresh container per test, and the project's own migration files and seed data are applied to it, so the tests use the same schema as production. They are behind the `integration` build tag, so `make test` stays fast and Docker-free.
+
+| Test | What it proves |
+|---|---|
+| Order writes order, line item and outbox event | The server-side price is stored, and the trigger writes exactly one outbox event in the same transaction |
+| **10 concurrent requests with the same `Idempotency-Key`** | Exactly one order and one outbox event exist, and all 10 callers get the same `order_id` |
+| Key reused with a different body | Rejected, with no second order |
+| Invalid orders | A wrong-restaurant item and an unknown customer leave **no rows** in any table (atomic rollback) |
+| Pipeline end to end | Orders placed while the worker is idle wait in the outbox (`lagging`), then one drain produces correct denormalized fact rows and reconciliation reports `ok` with matching revenue |
+| **Redelivered event** | An event processed twice (a simulated crash before it was marked processed) still yields one fact row and correct revenue |
+| **Retries and dead-lettering** | With OLAP broken, the event's `attempts` climbs to 5 and it is dead-lettered. After OLAP is repaired it stays parked, and reconciliation reports `mismatch` with 1 dead-letter event |
+
+Both suites have been checked against deliberately introduced bugs. For example, letting a losing idempotency racer commit its order makes the concurrency test fail with "orders in database = 3, want 1".
 
 ---
 
@@ -631,7 +648,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Full-scan reconciliation:** it compares all history on every run instead of a recent window.
 - **Local-only credentials:** all settings come from environment variables, but the local stack passes development credentials in plain text through `docker-compose.yml`. A real deployment should inject them from a secret store.
 - **Liveness only:** every service has a `/health` liveness check, but there is no readiness probe that pings the database.
-- **Unit tests only, no CI yet.** Handlers, idempotency hashing, reconciliation logic and config are unit-tested. Database-level behaviour has been verified manually and with k6 (see [Reliability Demo](#reliability-demo)), but has no automated integration tests yet.
+- **No CI pipeline yet.** Unit and integration tests exist, but run only locally (`make test`, `make test-integration`).
 - **Plain-text logging** with the standard `log` package.
 
 ---
@@ -646,6 +663,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Environment-based configuration** for every service, documented in `.env.example`.
 - **Graceful shutdown, HTTP server timeouts and `/health`** on every service.
 - **Table-driven unit tests** for handlers, idempotency hashing, reconciliation logic and config (`make test`).
+- **Integration tests with testcontainers-go**: concurrent idempotency, atomic rollback, end-to-end outbox sync, redelivery and dead-lettering (`make test-integration`).
 - **Transactional outbox** with catch-up on startup: at-least-once delivery and zero data loss.
 - **Retries with exponential backoff, per-attempt timeouts and dead-lettering.**
 - **OLTP ↔ OLAP reconciliation**, exposed as an endpoint and as metrics.
@@ -663,7 +681,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 
 | # | Enhancement | Why it matters |
 |---|---|---|
-| 4 | **Integration tests and CI** (unit tests are done): `testcontainers-go` integration tests (order, then outbox, then fact row, then reconcile `ok`), and GitHub Actions (`go vet`, `golangci-lint`, tests, Docker build) | Turns the manual reliability demo into a regression suite. |
+| 4 | **CI** (unit and integration tests are done): GitHub Actions running `go vet`, `golangci-lint`, both test suites and the Docker builds on every push | Every change is checked automatically, not just on the developer's machine. |
 | 5 | **Secrets management**: inject database credentials from a secret store instead of `docker-compose.yml` (configuration is already environment-based) | Secure and deployable to any environment. |
 | 6 | **Readiness probe**: `/ready` with a DB ping on the HTTP services (graceful shutdown and server timeouts are done) | Accurate orchestration probes and zero-downtime deploys. |
 | 7 | **Structured logging** with `log/slog` (JSON) and `request_id` propagation | One order can be traced across services. |
