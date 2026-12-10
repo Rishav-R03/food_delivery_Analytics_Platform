@@ -141,8 +141,9 @@ flowchart LR
 - **Exact money:** amounts are integer **paise** in Go and `NUMERIC` in PostgreSQL. Responses return `total_amount_paise` and `currency`.
 - **Input validation:** all fields are required and must be `> 0`, and `quantity` must be at most 100. Malformed JSON or invalid fields return `400`. Unknown customers return `422` instead of a raw database error.
 - **Atomic writes:** the order, its line item and its idempotency record are written in **one transaction**, with a deferred rollback.
-- **Request deadline:** each call has a **2-second context timeout**. If it is exceeded, the client gets `504 Gateway Timeout`.
+- **Request deadline:** each call has a **2-second context timeout** (configurable with `CREATE_ORDER_TIMEOUT`). If it is exceeded, the client gets `504 Gateway Timeout`.
 - **Health endpoint:** `GET /health`.
+- **Graceful shutdown:** on `SIGINT` / `SIGTERM` (for example `docker stop`), the server stops accepting connections and lets in-flight orders finish (up to 5 s) before closing the database pool. HTTP server read, write and idle timeouts protect against slow or stuck clients.
 
 ### 2. Change Data Capture Pipeline (CDC Worker)
 
@@ -162,6 +163,7 @@ flowchart LR
 - **Clear error semantics:** an unknown or order-less restaurant returns `404 Not Found`, not a server error.
 - **Join-free queries:** every metric comes from the single `fact_order_sales` table.
 - **Covering index:** `(restaurant_id, restaurant_name) INCLUDE (total_order_amount, total_item_count)` allows index-only aggregation.
+- **Health endpoint and graceful shutdown**, with the same server timeouts as the Order Service.
 
 ### 4. Developer Tooling
 
@@ -304,6 +306,7 @@ Any `price` field sent by the client is ignored, because the server prices the o
 | `404 Not Found` | No orders recorded yet for this restaurant |
 | `500 Internal Server Error` | Query failure |
 
+#### `GET /health`: returns `200 healthy`
 #### `GET /metrics`: Prometheus metrics
 
 ### CDC Worker: `http://localhost:8082`
@@ -603,7 +606,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Unbounded growth:** idempotency keys never expire, and processed outbox rows are never cleaned up.
 - **Full-scan reconciliation:** it compares all history on every run instead of a recent window.
 - **Local-only credentials:** all settings come from environment variables, but the local stack passes development credentials in plain text through `docker-compose.yml`. A real deployment should inject them from a secret store.
-- **Partial health checks and shutdown:** the HTTP services have no readiness probe that pings the database, and no graceful shutdown. Only the worker shuts down gracefully.
+- **Liveness only:** every service has a `/health` liveness check, but there is no readiness probe that pings the database.
 - **No automated tests or CI pipeline yet.** Behaviour has been verified manually and with k6 (see [Reliability Demo](#reliability-demo)).
 - **Plain-text logging** with the standard `log` package.
 
@@ -617,6 +620,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Server-side pricing** with item-to-restaurant validation.
 - **Exact money:** integer paise end to end.
 - **Environment-based configuration** for every service, documented in `.env.example`.
+- **Graceful shutdown, HTTP server timeouts and `/health`** on every service.
 - **Transactional outbox** with catch-up on startup: at-least-once delivery and zero data loss.
 - **Retries with exponential backoff, per-attempt timeouts and dead-lettering.**
 - **OLTP ↔ OLAP reconciliation**, exposed as an endpoint and as metrics.
@@ -636,7 +640,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 |---|---|---|
 | 4 | **Testing and CI**: table-driven unit tests, `testcontainers-go` integration tests (order, then outbox, then fact row, then reconcile `ok`), and GitHub Actions (`go vet`, `golangci-lint`, tests, Docker build) | Turns the manual reliability demo into a regression suite. |
 | 5 | **Secrets management**: inject database credentials from a secret store instead of `docker-compose.yml` (configuration is already environment-based) | Secure and deployable to any environment. |
-| 6 | **Production hardening**: graceful shutdown and `/ready` with a DB ping on the HTTP services, plus HTTP server timeouts | Zero-downtime deploys and accurate orchestration probes. |
+| 6 | **Readiness probe**: `/ready` with a DB ping on the HTTP services (graceful shutdown and server timeouts are done) | Accurate orchestration probes and zero-downtime deploys. |
 | 7 | **Structured logging** with `log/slog` (JSON) and `request_id` propagation | One order can be traced across services. |
 
 ### Phase 3: Analytics Depth and Scale

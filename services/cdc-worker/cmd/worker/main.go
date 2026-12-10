@@ -62,7 +62,15 @@ func main() {
 		json.NewEncoder(w).Encode(report)
 	})
 
-	srv := &http.Server{Addr: ":" + cfg.HTTPPort, Handler: mux}
+	srv := &http.Server{
+		Addr:              ":" + cfg.HTTPPort,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		// /reconciliation aggregates all of history in both databases, so it
+		// gets more time than the order and analytics APIs.
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
 	go func() {
 		log.Printf("cdc worker http server running on :%s (/metrics, /health, /reconciliation)", cfg.HTTPPort)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
