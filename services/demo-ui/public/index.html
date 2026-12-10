@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Food Delivery Analytics · Demo Console</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1>Food Delivery Analytics Platform</h1>
+    <p class="subtitle">Demo console: place orders, watch them flow through CDC into analytics, and see the metrics live.</p>
+  </div>
+  <ul class="health" aria-label="Service health">
+    <li data-health="order">Order service <span class="pill">…</span></li>
+    <li data-health="analytics">Analytics service <span class="pill">…</span></li>
+    <li data-health="worker">CDC worker <span class="pill">…</span></li>
+  </ul>
+</header>
+
+<main>
+  <!-- Live metrics: read from Prometheus every few seconds -->
+  <section class="card wide" aria-labelledby="metrics-title">
+    <div class="card-head">
+      <h2 id="metrics-title">Live metrics</h2>
+      <span class="muted" id="metrics-updated">Waiting for Prometheus…</span>
+    </div>
+    <p class="muted small">Rates and percentiles use a 1-minute window, so they rise during traffic and fade about a minute after it stops. Lines show the last 2 minutes.</p>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <!-- Place one order -->
+  <section class="card" aria-labelledby="order-title">
+    <h2 id="order-title">1 · Place an order</h2>
+    <form id="order-form" class="form-grid">
+      <label>Customer
+        <select name="customer_id">
+          <option value="1">1 · John Doe</option>
+          <option value="2">2 · Jane Doe</option>
+          <option value="999">999 · (does not exist)</option>
+        </select>
+      </label>
+      <label>Restaurant
+        <select name="restaurant_id">
+          <option value="1">1 · Burger House</option>
+          <option value="2">2 · Pizza World</option>
+        </select>
+      </label>
+      <label>Menu item
+        <select name="item_id">
+          <option value="1">1 · Cheese Burger (₹199, Burger House)</option>
+          <option value="2">2 · French Fries (₹99, Burger House)</option>
+          <option value="3">3 · Farmhouse Pizza (₹499, Pizza World)</option>
+        </select>
+      </label>
+      <label>Quantity
+        <input name="quantity" type="number" value="2" min="0" max="101">
+      </label>
+      <label class="span-2">Idempotency-Key <span class="muted">(each "Send order" makes a new one; "Retry" reuses it)</span>
+        <input name="key" id="idem-key" autocomplete="off">
+      </label>
+    </form>
+    <div class="row">
+      <button id="send-order">Send order</button>
+      <button id="retry-order" class="secondary">Retry with same key</button>
+    </div>
+    <p class="muted small">Try: the same key twice (200 replay), a pizza from Burger House (422), customer 999 (422), quantity 0 or 101 (400), or the same key with a different quantity (422).</p>
+    <div id="order-result" class="result" aria-live="polite"></div>
+  </section>
+
+  <!-- Idempotency race -->
+  <section class="card" aria-labelledby="race-title">
+    <h2 id="race-title">2 · Idempotency under concurrency</h2>
+    <p class="small">Sends <strong>10 identical requests at the same moment</strong> with one fresh Idempotency-Key, like a client that retries aggressively. The database's unique index must let exactly one order through.</p>
+    <button id="race-run">Fire 10 duplicates</button>
+    <div id="race-result" class="result" aria-live="polite"></div>
+  </section>
+
+  <!-- Load burst -->
+  <section class="card" aria-labelledby="load-title">
+    <h2 id="load-title">3 · Load burst</h2>
+    <div class="form-grid">
+      <label>Orders to send
+        <input id="load-total" type="number" value="300" min="1" max="5000">
+      </label>
+      <label>Parallel requests
+        <input id="load-conc" type="number" value="6" min="1" max="50">
+      </label>
+    </div>
+    <div class="row">
+      <button id="load-run">Start burst</button>
+      <button id="load-stop" class="secondary" disabled>Stop</button>
+    </div>
+    <p class="muted small">Browsers allow only about 6 open connections per site, so this is a demo, not a benchmark. Use the k6 scripts in <code>tests/load/</code> for real numbers. Watch the outbox backlog and replication lag tiles while it runs.</p>
+    <div id="load-result" class="result" aria-live="polite"></div>
+  </section>
+
+  <!-- Analytics + reconciliation -->
+  <section class="card" aria-labelledby="analytics-title">
+    <h2 id="analytics-title">4 · Analytics dashboard</h2>
+    <div class="row">
+      <select id="analytics-restaurant" aria-label="Restaurant">
+        <option value="1">Burger House</option>
+        <option value="2">Pizza World</option>
+        <option value="3">Restaurant 3 (no orders)</option>
+      </select>
+      <button id="analytics-run">Query</button>
+      <label class="inline"><input type="checkbox" id="analytics-auto"> Auto-refresh</label>
+    </div>
+    <div id="analytics-result" class="result" aria-live="polite"></div>
+  </section>
+
+  <section class="card" aria-labelledby="recon-title">
+    <div class="card-head">
+      <h2 id="recon-title">5 · OLTP ↔ OLAP reconciliation</h2>
+      <label class="inline"><input type="checkbox" id="recon-auto" checked> Auto-refresh</label>
+    </div>
+    <p class="small">Compares order count and revenue for every (day, restaurant) between the order database and the analytics database.</p>
+    <div id="recon-result" class="result" aria-live="polite"></div>
+  </section>
+
+  <!-- Request log -->
+  <section class="card wide" aria-labelledby="log-title">
+    <div class="card-head">
+      <h2 id="log-title">Request log</h2>
+      <button id="log-clear" class="secondary small-btn">Clear</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Time</th><th>Request</th><th>Status</th><th class="num">Latency</th><th>Result</th></tr></thead>
+        <tbody id="log-body"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<div id="tooltip" class="tooltip" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

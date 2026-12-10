@@ -70,13 +70,14 @@ This platform separates the two workloads, and makes sure that moving data betwe
 - **Exact money handling**: integer paise in Go and `NUMERIC` in PostgreSQL. No floating point anywhere on the money path.
 - **Observability**: Prometheus metrics for HTTP traffic, query latency, CDC throughput, backlog, lag and reconciliation status.
 - **Performance validation**: k6 load tests with explicit latency and error-rate SLAs, including idempotent-retry checks.
-- **One-command local environment** with Docker Compose (two databases, three services, Prometheus).
+- **A browser demo console** (plain HTML/JS behind an nginx reverse proxy) to place orders, fire concurrent duplicates and load bursts, and watch analytics, reconciliation and live Prometheus metrics.
+- **One-command local environment** with Docker Compose (two databases, three services, the demo console, Prometheus).
 
 ### Out of Scope (for now)
 
 - Authentication, authorization and multi-tenancy.
 - Payment capture, refunds and order status transitions after creation.
-- A custom frontend. The analytics layer is API-only, and visualisation is planned through Grafana (see [Future Enhancements](#future-enhancements)).
+- A customer-facing frontend. The demo console is a testing and demonstration tool, not a product UI.
 - Cloud deployment, Kubernetes and horizontal autoscaling.
 - Message brokers (Kafka) and log-based CDC (Debezium).
 
@@ -98,6 +99,7 @@ flowchart LR
     P[Prometheus<br/>:9090] -. scrape /metrics .-> OS
     P -. scrape /metrics .-> CDC
     P -. scrape /metrics .-> AS
+    UI[Demo console<br/>nginx :3000] -.->|/api/* reverse proxy| OS & AS & CDC & P
 ```
 
 ### End-to-End Data Flow
@@ -431,6 +433,26 @@ curl "http://localhost:8081/analytics/dashboard?restaurant_id=1"
 curl "http://localhost:8082/reconciliation"
 ```
 
+### 7. Or use the demo console
+
+Open **http://localhost:3000**. From one page you can:
+
+- **Place orders.** Try the error cases too: a wrong-restaurant item (`422`), an unknown customer (`422`), quantity `0` (`400`), and a retry with the same key (`200` replay).
+- **Fire 10 concurrent duplicates** with one `Idempotency-Key` and confirm that exactly one order is created.
+- **Run a load burst** and watch the outbox backlog and replication lag react.
+- **Query the analytics dashboard** for a restaurant.
+- **Watch reconciliation** move between `ok` and `lagging` in real time.
+- **See live metrics** pulled from Prometheus, with 2-minute trend lines.
+- **Read the request log**, which records every call with its status and latency.
+
+The console is static HTML, CSS and JavaScript with no framework and no build step ([services/demo-ui/](services/demo-ui/)). nginx serves it and also acts as a reverse proxy: `/api/order/*`, `/api/analytics/*`, `/api/worker/*` and `/api/prometheus/*` are forwarded to each service. The browser therefore talks to a single origin, and the Go services need no CORS configuration.
+
+**Reliability demo in the console:**
+
+1. Run `docker stop cdc-worker`. The health pill turns red.
+2. Place a few orders. The backlog tile climbs and reconciliation shows `lagging`.
+3. Run `docker start cdc-worker`. The backlog drains and reconciliation returns to `ok`.
+
 ### Service Ports
 
 | Component | URL |
@@ -438,6 +460,7 @@ curl "http://localhost:8082/reconciliation"
 | Order Service | http://localhost:8000 |
 | Analytics Service | http://localhost:8081 |
 | CDC Worker | http://localhost:8082 (`/metrics`, `/health`, `/reconciliation`) |
+| **Demo console** | **http://localhost:3000** |
 | Prometheus | http://localhost:9090 |
 | OLTP Postgres | `postgres://postgres:postgres@localhost:5432/orders` |
 | OLAP Postgres | `postgres://postgres:postgres@localhost:5433/analytics` |
@@ -523,7 +546,7 @@ Integration tests run the real services against real PostgreSQL 16. [testcontain
 [.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every push and on pull requests to `main`, on GitHub-hosted Linux runners:
 
 1. **Test**, once per service in parallel: a `gofmt` check, `go vet`, then unit and integration tests with Go's race detector (`go test -race -tags integration`). The runner has Docker, so testcontainers-go works there too.
-2. **Docker build**, once per service, only if the tests passed: every Dockerfile must still build.
+2. **Docker build**, once per service and for the demo console, only if the tests passed: every Dockerfile must still build.
 
 Both suites have been checked against deliberately introduced bugs. For example, letting a losing idempotency racer commit its order makes the concurrency test fail with "orders in database = 3, want 1".
 
@@ -612,9 +635,10 @@ food_delivery_Analytics_Platform/
 │   │       ├── consumer/         # LISTEN/NOTIFY wake-up listener
 │   │       ├── service/          # outbox_processor.go, sync_service.go, reconciler.go
 │   │       └── {config,metrics,model}
-│   └── analytics-service/        # Read-only KPI API (port 8081)
-│       ├── cmd/server/
-│       └── internal/{config,handler,metrics,middleware,model,repository,service}
+│   ├── analytics-service/        # Read-only KPI API (port 8081)
+│   │   ├── cmd/server/
+│   │   └── internal/{config,handler,metrics,middleware,model,repository,service}
+│   └── demo-ui/                  # Browser demo console (port 3000): static HTML/JS + nginx reverse proxy
 ├── database/
 │   ├── oltp/
 │   │   ├── migrations/           # 001–010: tables, trigger, idempotency keys, outbox

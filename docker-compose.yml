@@ -94,6 +94,21 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Browser demo console: static page + nginx reverse proxy to the three
+  # services and Prometheus. Open http://localhost:3000
+  demo-ui:
+    build:
+      context: ./services/demo-ui
+    container_name: demo-ui
+    ports:
+      - "3000:80"
+    depends_on:
+      - order-service
+      - analytics-service
+      - cdc-worker
+      - prometheus
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:latest
     container_name: prometheus
