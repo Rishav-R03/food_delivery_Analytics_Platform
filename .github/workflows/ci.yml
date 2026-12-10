@@ -54,7 +54,7 @@ jobs:
     needs: test # skip image builds when tests fail
     strategy:
       matrix:
-        service: [order-service, analytics-service, cdc-worker]
+        service: [order-service, analytics-service, cdc-worker, demo-ui]
     steps:
       - uses: actions/checkout@v7
       - name: Build image
