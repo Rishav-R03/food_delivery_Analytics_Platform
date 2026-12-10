@@ -25,41 +25,16 @@ func main() {
 	// 1. Initialize Prometheus Metrics
 	m := metrics.NewMetrics()
 
-	// Works cleanly both in container and locally if run from app root
-	cfg, err := config.Load("config/worker.yaml")
-	if err != nil {
-		log.Fatal(err)
-	}
+	cfg := config.Load()
+	sourceDSN := cfg.SourceDatabaseURL
 
-	sourceDSN := config.BuildDSN(
-		cfg.SourceDB.Host,
-		cfg.SourceDB.Port,
-		cfg.SourceDB.User,
-		cfg.SourceDB.Password,
-		cfg.SourceDB.DBName,
-	)
-
-	sourcePool, err := pgxpool.New(
-		ctx,
-		sourceDSN,
-	)
+	sourcePool, err := pgxpool.New(ctx, sourceDSN)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer sourcePool.Close()
 
-	targetDSN := config.BuildDSN(
-		cfg.TargetDB.Host,
-		cfg.TargetDB.Port,
-		cfg.TargetDB.User,
-		cfg.TargetDB.Password,
-		cfg.TargetDB.DBName,
-	)
-
-	targetPool, err := pgxpool.New(
-		ctx,
-		targetDSN,
-	)
+	targetPool, err := pgxpool.New(ctx, cfg.TargetDatabaseURL)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -71,7 +46,7 @@ func main() {
 	processor := service.NewOutboxProcessor(sourcePool, syncService, m)
 	reconciler := service.NewReconciler(sourcePool, targetPool, m)
 
-	// 3. HTTP server on port 8082: metrics, health and on-demand reconciliation
+	// 3. HTTP server (default port 8082): metrics, health and on-demand reconciliation
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -87,9 +62,17 @@ func main() {
 		json.NewEncoder(w).Encode(report)
 	})
 
-	srv := &http.Server{Addr: ":8082", Handler: mux}
+	srv := &http.Server{
+		Addr:              ":" + cfg.HTTPPort,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		// /reconciliation aggregates all of history in both databases, so it
+		// gets more time than the order and analytics APIs.
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
 	go func() {
-		log.Println("cdc worker http server running on :8082 (/metrics, /health, /reconciliation)")
+		log.Printf("cdc worker http server running on :%s (/metrics, /health, /reconciliation)", cfg.HTTPPort)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("failed to start http server: %v", err)
 		}

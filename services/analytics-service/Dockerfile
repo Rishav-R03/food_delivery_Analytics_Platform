@@ -15,11 +15,8 @@ FROM alpine:latest
 
 WORKDIR /app
 
-# 1. Copy the compiled binary
+# Copy only the binary; configuration comes from environment variables
 COPY --from=builder /app/analytics-service .
-
-# 2. Copy the configs directory cleanly
-COPY --from=builder /app/configs/ ./configs/
 
 EXPOSE 8081
 

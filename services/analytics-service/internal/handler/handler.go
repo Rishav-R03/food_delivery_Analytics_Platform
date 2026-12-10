@@ -1,21 +1,27 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 
 	"analyticsservice/internal/model"
-	"analyticsservice/internal/service"
 )
 
+// DashboardProvider is what the handler needs from the service layer. Tests
+// pass a fake; *service.AnalyticsService satisfies it in production.
+type DashboardProvider interface {
+	Dashboard(ctx context.Context, restaurantID int64) (*model.DashboardResponse, error)
+}
+
 type AnalyticsHandler struct {
-	service *service.AnalyticsService
+	service DashboardProvider
 }
 
 func NewAnalyticsHandler(
-	service *service.AnalyticsService,
+	service DashboardProvider,
 ) *AnalyticsHandler {
 
 	return &AnalyticsHandler{

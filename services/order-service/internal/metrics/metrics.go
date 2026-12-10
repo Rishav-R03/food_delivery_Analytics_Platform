@@ -7,7 +7,7 @@ import (
 type Metrics struct {
 	OrdersCreatedTotal         prometheus.Counter
 	IdempotentReplaysTotal     prometheus.Counter
-	HTTPRequestsTotal        *prometheus.CounterVec
+	HTTPRequestsTotal          *prometheus.CounterVec
 	HTTPRequestDurationSeconds *prometheus.HistogramVec
 	DBQueryDurationSeconds     *prometheus.HistogramVec
 }

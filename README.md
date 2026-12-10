@@ -1,5 +1,7 @@
 # Food Delivery Analytics Platform
 
+[![CI](https://github.com/Rishav-R03/food_delivery_Analytics_Platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Rishav-R03/food_delivery_Analytics_Platform/actions/workflows/ci.yml)
+
 A production-inspired backend system, written in Go, that shows how a food delivery company records orders in a transactional database and turns them into near-real-time business analytics with **Change Data Capture (CDC)**.
 
 An order written to the OLTP database is captured by a PostgreSQL trigger into a **transactional outbox**, delivered **at least once** by a CDC worker, flattened into a denormalized fact table in a separate OLAP database, and served through a low-latency analytics API. A built-in **reconciliation check** proves that the two databases agree to the paisa.
@@ -28,6 +30,7 @@ An order written to the OLTP database is captured by a PostgreSQL trigger into a
 - [Observability](#observability)
 - [Getting Started](#getting-started)
 - [Reliability Demo](#reliability-demo)
+- [Testing](#testing)
 - [Load Testing](#load-testing)
 - [Benchmark Results](#benchmark-results)
 - [Project Structure](#project-structure)
@@ -119,7 +122,7 @@ flowchart LR
 | Database driver | [pgx v5](https://github.com/jackc/pgx) (connection pooling via `pgxpool`) |
 | CDC wake-up listener | [lib/pq](https://github.com/lib/pq) `pq.Listener` (auto-reconnecting LISTEN/NOTIFY client) |
 | Validation | [go-playground/validator v10](https://github.com/go-playground/validator) |
-| Config | YAML (`gopkg.in/yaml.v3`) |
+| Config | Environment variables with local-dev defaults (see [.env.example](.env.example)) |
 | Databases | PostgreSQL 16 (separate OLTP and OLAP instances) |
 | Migrations | [golang-migrate](https://github.com/golang-migrate/migrate) (versioned up/down SQL) |
 | Observability | Prometheus (`client_golang`) |
@@ -141,8 +144,9 @@ flowchart LR
 - **Exact money:** amounts are integer **paise** in Go and `NUMERIC` in PostgreSQL. Responses return `total_amount_paise` and `currency`.
 - **Input validation:** all fields are required and must be `> 0`, and `quantity` must be at most 100. Malformed JSON or invalid fields return `400`. Unknown customers return `422` instead of a raw database error.
 - **Atomic writes:** the order, its line item and its idempotency record are written in **one transaction**, with a deferred rollback.
-- **Request deadline:** each call has a **2-second context timeout**. If it is exceeded, the client gets `504 Gateway Timeout`.
+- **Request deadline:** each call has a **2-second context timeout** (configurable with `CREATE_ORDER_TIMEOUT`). If it is exceeded, the client gets `504 Gateway Timeout`.
 - **Health endpoint:** `GET /health`.
+- **Graceful shutdown:** on `SIGINT` / `SIGTERM` (for example `docker stop`), the server stops accepting connections and lets in-flight orders finish (up to 5 s) before closing the database pool. HTTP server read, write and idle timeouts protect against slow or stuck clients.
 
 ### 2. Change Data Capture Pipeline (CDC Worker)
 
@@ -162,6 +166,7 @@ flowchart LR
 - **Clear error semantics:** an unknown or order-less restaurant returns `404 Not Found`, not a server error.
 - **Join-free queries:** every metric comes from the single `fact_order_sales` table.
 - **Covering index:** `(restaurant_id, restaurant_name) INCLUDE (total_order_amount, total_item_count)` allows index-only aggregation.
+- **Health endpoint and graceful shutdown**, with the same server timeouts as the Order Service.
 
 ### 4. Developer Tooling
 
@@ -169,7 +174,8 @@ flowchart LR
 - `make migrate`: apply OLTP and OLAP migrations with a containerized golang-migrate.
 - `make seed`: load sample restaurants, customers and menu items.
 - `make psql` / `make analytics`: open SQL shells on each database.
-- Every target needs only Docker and Make, with no local `migrate` or `psql` install. It works the same from PowerShell, Git Bash, macOS or Linux.
+- `make test`: run `go vet` and the unit tests for every service.
+- Every target except `make test` needs only Docker and Make, with no local `migrate` or `psql` install. It works the same from PowerShell, Git Bash, macOS or Linux. `make test` needs a local Go toolchain.
 
 ---
 
@@ -304,6 +310,7 @@ Any `price` field sent by the client is ignored, because the server prices the o
 | `404 Not Found` | No orders recorded yet for this restaurant |
 | `500 Internal Server Error` | Query failure |
 
+#### `GET /health`: returns `200 healthy`
 #### `GET /metrics`: Prometheus metrics
 
 ### CDC Worker: `http://localhost:8082`
@@ -476,6 +483,52 @@ curl localhost:8082/reconciliation    # "status":"ok", "mismatches":[]
 
 ---
 
+## Testing
+
+```bash
+make test               # unit tests: go vet + go test for all three services; no Docker needed (~1 s)
+make test-integration   # unit + integration tests against real PostgreSQL in Docker (~30 s)
+```
+
+### Unit tests
+
+The unit tests use only the Go standard library (`testing`, `net/http/httptest`) and are table-driven: each scenario is one row in a table.
+
+| Area | What is covered |
+|---|---|
+| Order API handler | Every status code: `201` new order, `200` idempotent replay (with the `Idempotent-Replayed` header), `400` for bad JSON, failed validation and over-long keys, `422` for the three domain errors, `500` for unexpected errors, `504` when the deadline passes |
+| Order service | The idempotency request hash (stable, sensitive to every field, no ambiguous field boundaries) and the translation of PostgreSQL foreign-key violations into a `422` domain error |
+| Analytics API handler | `200`, `400` for a missing or non-numeric `restaurant_id`, `404`, `500`, and the JSON body |
+| Reconciliation | The `ok` / `lagging` / `mismatch` decision, revenue-only differences, totals, and deterministic ordering of mismatched buckets |
+| Configuration | Defaults, environment overrides, and failing fast on an invalid timeout |
+
+Handlers depend on small interfaces (`OrderCreator`, `DashboardProvider`) instead of concrete services, so tests pass in a fake and need no database. The reconciler's decision logic lives in a pure function, `buildReport`, separate from its SQL queries.
+
+### Integration tests
+
+Integration tests run the real services against real PostgreSQL 16. [testcontainers-go](https://golang.testcontainers.org/) starts a fresh container per test, and the project's own migration files and seed data are applied to it, so the tests use the same schema as production. They are behind the `integration` build tag, so `make test` stays fast and Docker-free.
+
+| Test | What it proves |
+|---|---|
+| Order writes order, line item and outbox event | The server-side price is stored, and the trigger writes exactly one outbox event in the same transaction |
+| **10 concurrent requests with the same `Idempotency-Key`** | Exactly one order and one outbox event exist, and all 10 callers get the same `order_id` |
+| Key reused with a different body | Rejected, with no second order |
+| Invalid orders | A wrong-restaurant item and an unknown customer leave **no rows** in any table (atomic rollback) |
+| Pipeline end to end | Orders placed while the worker is idle wait in the outbox (`lagging`), then one drain produces correct denormalized fact rows and reconciliation reports `ok` with matching revenue |
+| **Redelivered event** | An event processed twice (a simulated crash before it was marked processed) still yields one fact row and correct revenue |
+| **Retries and dead-lettering** | With OLAP broken, the event's `attempts` climbs to 5 and it is dead-lettered. After OLAP is repaired it stays parked, and reconciliation reports `mismatch` with 1 dead-letter event |
+
+### Continuous integration
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every push and on pull requests to `main`, on GitHub-hosted Linux runners:
+
+1. **Test**, once per service in parallel: a `gofmt` check, `go vet`, then unit and integration tests with Go's race detector (`go test -race -tags integration`). The runner has Docker, so testcontainers-go works there too.
+2. **Docker build**, once per service, only if the tests passed: every Dockerfile must still build.
+
+Both suites have been checked against deliberately introduced bugs. For example, letting a losing idempotency racer commit its order makes the concurrency test fail with "orders in database = 3, want 1".
+
+---
+
 ## Load Testing
 
 | Script | Profile | Thresholds |
@@ -545,8 +598,7 @@ food_delivery_Analytics_Platform/
 │   ├── order-service/            # Transactional write API (port 8000)
 │   │   ├── cmd/server/           # main: wiring, router, metrics
 │   │   └── internal/
-│   │       ├── config/           # YAML config loader and order-service.yaml
-│   │       ├── database/         # pgxpool factory
+│   │       ├── config/           # Reads settings from environment variables
 │   │       ├── handler/          # HTTP handlers (orders, health), status-code mapping
 │   │       ├── middleware/       # Prometheus RED middleware
 │   │       ├── metrics/          # Metric definitions
@@ -559,10 +611,10 @@ food_delivery_Analytics_Platform/
 │   │   └── internal/
 │   │       ├── consumer/         # LISTEN/NOTIFY wake-up listener
 │   │       ├── service/          # outbox_processor.go, sync_service.go, reconciler.go
-│   │       └── {config,metrics,model,repository}
+│   │       └── {config,metrics,model}
 │   └── analytics-service/        # Read-only KPI API (port 8081)
 │       ├── cmd/server/
-│       └── internal/{handler,metrics,middleware,model,repository,service}
+│       └── internal/{config,handler,metrics,middleware,model,repository,service}
 ├── database/
 │   ├── oltp/
 │   │   ├── migrations/           # 001–010: tables, trigger, idempotency keys, outbox
@@ -571,7 +623,8 @@ food_delivery_Analytics_Platform/
 ├── infra/prometheus/prometheus.yml
 ├── tests/load/                   # k6 scripts
 ├── docker-compose.yml            # stack, plus a `migrate` tools-profile runner
-└── Makefile                      # Docker-only targets: up, migrate, seed, psql …
+├── .github/workflows/ci.yml       # CI: gofmt, vet, tests with -race, Docker builds
+└── Makefile                      # up, migrate, seed, psql, test, test-integration …
 ```
 
 ---
@@ -603,9 +656,8 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Sequential sync:** one worker processes events one at a time and lags briefly at peaks of about 130 orders/s (see benchmarks).
 - **Unbounded growth:** idempotency keys never expire, and processed outbox rows are never cleaned up.
 - **Full-scan reconciliation:** it compares all history on every run instead of a recent window.
-- **Hardcoded configuration:** the Analytics Service DSN is hardcoded, and credentials live in YAML and Compose files instead of environment variables or secrets.
-- **Partial health checks and shutdown:** the HTTP services have no readiness probe that pings the database, and no graceful shutdown. Only the worker shuts down gracefully.
-- **No automated tests or CI pipeline yet.** Behaviour has been verified manually and with k6 (see [Reliability Demo](#reliability-demo)).
+- **Local-only credentials:** all settings come from environment variables, but the local stack passes development credentials in plain text through `docker-compose.yml`. A real deployment should inject them from a secret store.
+- **Liveness only:** every service has a `/health` liveness check, but there is no readiness probe that pings the database.
 - **Plain-text logging** with the standard `log` package.
 
 ---
@@ -617,6 +669,11 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Idempotency keys** on `POST /orders`, safe under concurrent retries.
 - **Server-side pricing** with item-to-restaurant validation.
 - **Exact money:** integer paise end to end.
+- **Environment-based configuration** for every service, documented in `.env.example`.
+- **Graceful shutdown, HTTP server timeouts and `/health`** on every service.
+- **Table-driven unit tests** for handlers, idempotency hashing, reconciliation logic and config (`make test`).
+- **Integration tests with testcontainers-go**: concurrent idempotency, atomic rollback, end-to-end outbox sync, redelivery and dead-lettering (`make test-integration`).
+- **CI with GitHub Actions**: formatting, vet, all tests with the race detector, and Docker builds on every push.
 - **Transactional outbox** with catch-up on startup: at-least-once delivery and zero data loss.
 - **Retries with exponential backoff, per-attempt timeouts and dead-lettering.**
 - **OLTP ↔ OLAP reconciliation**, exposed as an endpoint and as metrics.
@@ -634,9 +691,9 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 
 | # | Enhancement | Why it matters |
 |---|---|---|
-| 4 | **Testing and CI**: table-driven unit tests, `testcontainers-go` integration tests (order, then outbox, then fact row, then reconcile `ok`), and GitHub Actions (`go vet`, `golangci-lint`, tests, Docker build) | Turns the manual reliability demo into a regression suite. |
-| 5 | **Twelve-factor configuration**: environment variables for all DSNs and ports, plus `.env.example` | Secure and deployable to any environment. |
-| 6 | **Production hardening**: graceful shutdown and `/ready` with a DB ping on the HTTP services, plus HTTP server timeouts | Zero-downtime deploys and accurate orchestration probes. |
+| 4 | **Static analysis in CI**: add `golangci-lint` to the existing pipeline (tests, `go vet`, `gofmt` and Docker builds already run on every push) | Catches unchecked errors and common bugs before review. |
+| 5 | **Secrets management**: inject database credentials from a secret store instead of `docker-compose.yml` (configuration is already environment-based) | Secure and deployable to any environment. |
+| 6 | **Readiness probe**: `/ready` with a DB ping on the HTTP services (graceful shutdown and server timeouts are done) | Accurate orchestration probes and zero-downtime deploys. |
 | 7 | **Structured logging** with `log/slog` (JSON) and `request_id` propagation | One order can be traced across services. |
 
 ### Phase 3: Analytics Depth and Scale

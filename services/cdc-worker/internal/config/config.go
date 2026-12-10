@@ -1,42 +1,28 @@
+// Package config reads the worker's settings from environment variables.
+// Defaults let the worker run against local databases with no setup;
+// docker-compose (or a cloud deployment) overrides them.
 package config
 
-import (
-	"os"
-
-	"gopkg.in/yaml.v3"
-)
+import "os"
 
 type Config struct {
-	SourceDB struct {
-		Host     string `yaml:"host"`
-		Port     int    `yaml:"port"`
-		User     string `yaml:"user"`
-		Password string `yaml:"password"`
-		DBName   string `yaml:"dbname"`
-	} `yaml:"source_db"`
-
-	TargetDB struct {
-		Host     string `yaml:"host"`
-		Port     int    `yaml:"port"`
-		User     string `yaml:"user"`
-		Password string `yaml:"password"`
-		DBName   string `yaml:"dbname"`
-	} `yaml:"target_db"`
+	HTTPPort string
+	// SourceDatabaseURL is the OLTP database (orders); TargetDatabaseURL is the OLAP database (analytics).
+	SourceDatabaseURL string
+	TargetDatabaseURL string
 }
 
-func Load(path string) (*Config, error) {
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+func Load() *Config {
+	return &Config{
+		HTTPPort:          getEnv("HTTP_PORT", "8082"),
+		SourceDatabaseURL: getEnv("SOURCE_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orders?sslmode=disable"),
+		TargetDatabaseURL: getEnv("TARGET_DATABASE_URL", "postgres://postgres:postgres@localhost:5433/analytics?sslmode=disable"),
 	}
+}
 
-	var cfg Config
-
-	err = yaml.Unmarshal(data, &cfg)
-	if err != nil {
-		return nil, err
+func getEnv(key, fallback string) string {
+	if value, ok := os.LookupEnv(key); ok && value != "" {
+		return value
 	}
-
-	return &cfg, nil
+	return fallback
 }
