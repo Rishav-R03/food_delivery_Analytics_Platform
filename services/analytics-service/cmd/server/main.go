@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"analyticsservice/internal/config"
 	"analyticsservice/internal/handler"
 	"analyticsservice/internal/metrics"
 	"analyticsservice/internal/middleware"
@@ -17,13 +18,12 @@ import (
 )
 
 func main() {
+	cfg := config.Load()
+
 	// 1. Initialize Prometheus Metrics
 	m := metrics.NewMetrics()
 
-	pool, err := pgxpool.New(
-		context.Background(),
-		"postgres://postgres:postgres@olap-db:5432/analytics",
-	)
+	pool, err := pgxpool.New(context.Background(), cfg.DatabaseURL)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -46,14 +46,6 @@ func main() {
 		h.Dashboard,
 	)
 
-	log.Println(
-		"analytics service started :8081",
-	)
-
-	log.Fatal(
-		http.ListenAndServe(
-			":8081",
-			r,
-		),
-	)
+	log.Println("analytics service started on: " + cfg.Port)
+	log.Fatal(http.ListenAndServe(":"+cfg.Port, r))
 }

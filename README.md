@@ -119,7 +119,7 @@ flowchart LR
 | Database driver | [pgx v5](https://github.com/jackc/pgx) (connection pooling via `pgxpool`) |
 | CDC wake-up listener | [lib/pq](https://github.com/lib/pq) `pq.Listener` (auto-reconnecting LISTEN/NOTIFY client) |
 | Validation | [go-playground/validator v10](https://github.com/go-playground/validator) |
-| Config | YAML (`gopkg.in/yaml.v3`) |
+| Config | Environment variables with local-dev defaults (see [.env.example](.env.example)) |
 | Databases | PostgreSQL 16 (separate OLTP and OLAP instances) |
 | Migrations | [golang-migrate](https://github.com/golang-migrate/migrate) (versioned up/down SQL) |
 | Observability | Prometheus (`client_golang`) |
@@ -545,8 +545,7 @@ food_delivery_Analytics_Platform/
 │   ├── order-service/            # Transactional write API (port 8000)
 │   │   ├── cmd/server/           # main: wiring, router, metrics
 │   │   └── internal/
-│   │       ├── config/           # YAML config loader and order-service.yaml
-│   │       ├── database/         # pgxpool factory
+│   │       ├── config/           # Reads settings from environment variables
 │   │       ├── handler/          # HTTP handlers (orders, health), status-code mapping
 │   │       ├── middleware/       # Prometheus RED middleware
 │   │       ├── metrics/          # Metric definitions
@@ -559,10 +558,10 @@ food_delivery_Analytics_Platform/
 │   │   └── internal/
 │   │       ├── consumer/         # LISTEN/NOTIFY wake-up listener
 │   │       ├── service/          # outbox_processor.go, sync_service.go, reconciler.go
-│   │       └── {config,metrics,model,repository}
+│   │       └── {config,metrics,model}
 │   └── analytics-service/        # Read-only KPI API (port 8081)
 │       ├── cmd/server/
-│       └── internal/{handler,metrics,middleware,model,repository,service}
+│       └── internal/{config,handler,metrics,middleware,model,repository,service}
 ├── database/
 │   ├── oltp/
 │   │   ├── migrations/           # 001–010: tables, trigger, idempotency keys, outbox
@@ -603,7 +602,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Sequential sync:** one worker processes events one at a time and lags briefly at peaks of about 130 orders/s (see benchmarks).
 - **Unbounded growth:** idempotency keys never expire, and processed outbox rows are never cleaned up.
 - **Full-scan reconciliation:** it compares all history on every run instead of a recent window.
-- **Hardcoded configuration:** the Analytics Service DSN is hardcoded, and credentials live in YAML and Compose files instead of environment variables or secrets.
+- **Local-only credentials:** all settings come from environment variables, but the local stack passes development credentials in plain text through `docker-compose.yml`. A real deployment should inject them from a secret store.
 - **Partial health checks and shutdown:** the HTTP services have no readiness probe that pings the database, and no graceful shutdown. Only the worker shuts down gracefully.
 - **No automated tests or CI pipeline yet.** Behaviour has been verified manually and with k6 (see [Reliability Demo](#reliability-demo)).
 - **Plain-text logging** with the standard `log` package.
@@ -617,6 +616,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 - **Idempotency keys** on `POST /orders`, safe under concurrent retries.
 - **Server-side pricing** with item-to-restaurant validation.
 - **Exact money:** integer paise end to end.
+- **Environment-based configuration** for every service, documented in `.env.example`.
 - **Transactional outbox** with catch-up on startup: at-least-once delivery and zero data loss.
 - **Retries with exponential backoff, per-attempt timeouts and dead-lettering.**
 - **OLTP ↔ OLAP reconciliation**, exposed as an endpoint and as metrics.
@@ -635,7 +635,7 @@ These are documented on purpose. Each one maps to an item in [Future Enhancement
 | # | Enhancement | Why it matters |
 |---|---|---|
 | 4 | **Testing and CI**: table-driven unit tests, `testcontainers-go` integration tests (order, then outbox, then fact row, then reconcile `ok`), and GitHub Actions (`go vet`, `golangci-lint`, tests, Docker build) | Turns the manual reliability demo into a regression suite. |
-| 5 | **Twelve-factor configuration**: environment variables for all DSNs and ports, plus `.env.example` | Secure and deployable to any environment. |
+| 5 | **Secrets management**: inject database credentials from a secret store instead of `docker-compose.yml` (configuration is already environment-based) | Secure and deployable to any environment. |
 | 6 | **Production hardening**: graceful shutdown and `/ready` with a DB ping on the HTTP services, plus HTTP server timeouts | Zero-downtime deploys and accurate orchestration probes. |
 | 7 | **Structured logging** with `log/slog` (JSON) and `request_id` propagation | One order can be traced across services. |
 

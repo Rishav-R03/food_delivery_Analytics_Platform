@@ -5,7 +5,6 @@ import (
 	"log"
 	"net/http"
 	"orderservice/internal/config"
-	"orderservice/internal/database"
 	"orderservice/internal/handler"
 	"orderservice/internal/metrics"
 	"orderservice/internal/middleware"
@@ -13,29 +12,23 @@ import (
 	"orderservice/internal/service"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func main() {
-	cfg, err := config.Load("config/order-service.yaml")
+	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal(err)
 	}
-	pool, err := database.NewPool(
-		context.Background(),
-		cfg.Database.Host,
-		cfg.Database.Port,
-		cfg.Database.User,
-		cfg.Database.Password,
-		cfg.Database.DBName,
-	)
+	pool, err := pgxpool.New(context.Background(), cfg.DatabaseURL)
 	if err != nil {
 		log.Fatal(err)
 	}
 	m := metrics.NewMetrics()
 	repo := repository.NewOrderRepository(m)
 	orderService := service.NewOrderService(pool, repo)
-	orderHandler := handler.NewOrderHandler(orderService, m)
+	orderHandler := handler.NewOrderHandler(orderService, m, cfg.CreateOrderTimeout)
 
 	r := chi.NewRouter()
 
@@ -48,6 +41,6 @@ func main() {
 	// 3. Register application business routes
 	r.Post("/orders", orderHandler.CreateOrder)
 	r.Get("/health", handler.Health)
-	log.Println("server started on: " + cfg.Server.Port)
-	log.Fatal(http.ListenAndServe(":"+cfg.Server.Port, r))
+	log.Println("server started on: " + cfg.Port)
+	log.Fatal(http.ListenAndServe(":"+cfg.Port, r))
 }

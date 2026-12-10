@@ -17,9 +17,8 @@ FROM alpine:latest
 
 WORKDIR /app
 
-# 3. Copy BOTH the compiled binary AND the config file
+# 3. Copy only the binary; configuration comes from environment variables
 COPY --from=builder /app/order-service .
-COPY --from=builder /app/internal/config/order-service.yaml ./config/order-service.yaml
 
 EXPOSE 8000
 

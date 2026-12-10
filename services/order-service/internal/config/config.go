@@ -1,42 +1,36 @@
+// Package config reads the service's settings from environment variables.
+// Defaults let the service run against a local database with no setup;
+// docker-compose (or a cloud deployment) overrides them.
 package config
 
 import (
+	"fmt"
 	"os"
-
-	"gopkg.in/yaml.v3"
+	"time"
 )
 
 type Config struct {
-	Server struct {
-		Port string `yaml:"port"`
-	} `yaml:"server"`
-
-	Database struct {
-		Host     string `yaml:"host"`
-		Port     int    `yaml:"port"`
-		User     string `yaml:"user"`
-		Password string `yaml:"password"`
-		DBName   string `yaml:"dbname"`
-	} `yaml:"database"`
-
-	Context struct {
-		CreateOrderTimeout string `yaml:"create_order_timeout"`
-	} `yaml:"context"`
+	Port               string
+	DatabaseURL        string
+	CreateOrderTimeout time.Duration
 }
 
-func Load(path string) (*Config, error) {
-
-	data, err := os.ReadFile(path)
+func Load() (*Config, error) {
+	timeout, err := time.ParseDuration(getEnv("CREATE_ORDER_TIMEOUT", "2s"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid CREATE_ORDER_TIMEOUT: %w", err)
 	}
 
-	var cfg Config
+	return &Config{
+		Port:               getEnv("PORT", "8000"),
+		DatabaseURL:        getEnv("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orders?sslmode=disable"),
+		CreateOrderTimeout: timeout,
+	}, nil
+}
 
-	err = yaml.Unmarshal(data, &cfg)
-	if err != nil {
-		return nil, err
+func getEnv(key, fallback string) string {
+	if value, ok := os.LookupEnv(key); ok && value != "" {
+		return value
 	}
-
-	return &cfg, nil
+	return fallback
 }

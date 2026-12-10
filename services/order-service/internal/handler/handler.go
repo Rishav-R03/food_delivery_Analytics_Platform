@@ -17,12 +17,14 @@ const maxIdempotencyKeyLength = 255
 type OrderHandler struct {
 	service *service.OrderService
 	metrics *metrics.Metrics
+	timeout time.Duration // deadline for the whole create-order transaction
 }
 
-func NewOrderHandler(svc *service.OrderService, m *metrics.Metrics) *OrderHandler {
+func NewOrderHandler(svc *service.OrderService, m *metrics.Metrics, timeout time.Duration) *OrderHandler {
 	return &OrderHandler{
 		service: svc,
 		metrics: m,
+		timeout: timeout,
 	}
 }
 
@@ -43,7 +45,7 @@ func (h *OrderHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
 	defer cancel()
 
 	resp, replayed, err := h.service.CreateOrder(ctx, req, idempotencyKey)

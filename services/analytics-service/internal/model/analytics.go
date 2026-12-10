@@ -13,13 +13,3 @@ type DashboardResponse struct {
 	AvgOrderValuePaise int64  `json:"avg_order_value_paise"`
 	Currency           string `json:"currency"`
 }
-
-type RevenueResponse struct {
-	RestaurantID int64 `json:"restaurant_id"`
-	RevenuePaise int64 `json:"revenue_paise"`
-}
-
-type OrdersResponse struct {
-	RestaurantID int64 `json:"restaurant_id"`
-	Orders       int64 `json:"orders"`
-}

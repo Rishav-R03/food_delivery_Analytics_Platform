@@ -16,6 +16,6 @@ FROM alpine:latest
 
 WORKDIR /app
 
+# Configuration comes from environment variables, so only the binary is needed
 COPY --from=builder /app/cdc-worker .
-COPY --from=builder /app/internal/config/worker.yaml ./config/worker.yaml
 CMD ["./cdc-worker"]
